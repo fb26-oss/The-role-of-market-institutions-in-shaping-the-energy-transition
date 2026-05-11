@@ -1,0 +1,212 @@
+*Data importation and set up
+import delimited "C:\Users\bomba\Downloads\state_panel_renewshare.csv", clear
+encode state, gen(state_num)
+xtset state_num year
+gen ln_gdpc = ln(gdpc)
+gen ln_pop  = ln(pop)
+gen Inc_EF  = inc * ef
+gen Com_EF  = com * ef
+
+*drop irrelevant variables
+drop ep renew_gen total_gen
+
+*descriptive statistics
+summarize
+
+*Parallel trends visual check for Com
+bysort state_num: egen ever_com = max(com)
+preserve
+collapse (mean) renew_share, by(year ever_com)
+twoway (line renew_share year if ever_com==1, lcolor(blue) lpattern(solid)) ///
+       (line renew_share year if ever_com==0, lcolor(red) lpattern(dash)), ///
+       xline(2017, lpattern(dot)) title("Pre-trend check: Command-and-Control") ///
+       xtitle("Year") ytitle("Mean Renewable Share (%)") ///
+       legend(label(1 "Ever treated (Com)") label(2 "Never treated"))
+
+*Data importation and set up
+import delimited "C:\Users\bomba\Downloads\state_panel_renewshare.csv", clear
+encode state, gen(state_num)
+xtset state_num year
+gen ln_gdpc = ln(gdpc)
+gen ln_pop  = ln(pop)
+gen Inc_EF  = inc * ef
+gen Com_EF  = com * ef
+
+*Parallel trends visual check for Inc
+bysort state_num: egen ever_inc = max(inc)
+preserve
+collapse (mean) renew_share, by(year ever_inc)
+twoway (line renew_share year if ever_inc==1, lcolor(green) lpattern(solid)) ///
+       (line renew_share year if ever_inc==0, lcolor(red) lpattern(dash)), ///
+       xline(2017, lpattern(dot)) title("Pre-trend check: Incentive-Based") ///
+       xtitle("Year") ytitle("Mean Renewable Share (%)") ///
+       legend(label(1 "Ever treated (Inc)") label(2 "Never treated"))
+
+*Data importation and set up
+import delimited "C:\Users\bomba\Downloads\state_panel_renewshare.csv", clear
+encode state, gen(state_num)
+xtset state_num year
+gen ln_gdpc = ln(gdpc)
+gen ln_pop  = ln(pop)
+gen Inc_EF  = inc * ef
+gen Com_EF  = com * ef
+drop ep renew_gen total_gen
+
+*Parallel trends f test
+* Event-time variables
+bysort state_num: egen first_com_year = min(cond(com==1, year, .))
+gen event_time_com = year - first_com_year
+replace event_time_com = -99 if first_com_year == .
+
+bysort state_num: egen first_inc_year = min(cond(inc==1, year, .))
+gen event_time_inc = year - first_inc_year
+replace event_time_inc = -99 if first_inc_year == .
+
+* Pre-trend dummies
+forvalues k = 1/4 {
+    gen pre`k'_com = (event_time_com == -`k')
+    gen pre`k'_inc = (event_time_inc == -`k')
+}
+
+* F-test for Com
+reghdfe renew_share pre4_com pre3_com pre2_com pre1_com ef ln_pop ln_gdpc pol, absorb(state_num year) vce(cluster state_num)
+test pre4_com pre3_com pre2_com pre1_com
+
+* F-test for Inc
+reghdfe renew_share pre4_inc pre3_inc pre2_inc pre1_inc ef ln_pop ln_gdpc pol, absorb(state_num year) vce(cluster state_num)
+test pre4_inc pre3_inc pre2_inc pre1_inc
+
+* Baseline model (no interactions) — answers: do policies affect renewable share?
+reghdfe renew_share inc com ef ln_gdpc ln_pop pol, absorb(state_num year) vce(cluster state_num)
+estimates store baseline
+
+*without inc
+reghdfe renew_share com ef ln_gdpc ln_pop pol, absorb(state_num year) vce(cluster state_num)
+estimates store baseline
+
+*without com
+reghdfe renew_share inc ef ln_gdpc ln_pop pol, absorb(state_num year) vce(cluster state_num)
+estimates store baseline
+
+* Full model with interactions — answers H1 and H2: does EF amplify policy effects?
+reghdfe renew_share inc com ef Inc_EF Com_EF ln_gdpc ln_pop pol, absorb(state_num year) vce(cluster state_num)
+estimates store full_model
+
+*marfinal effects
+* Rerun full model using ## so margins works correctly
+reghdfe renew_share i.inc##c.ef i.com##c.ef ln_gdpc ln_pop pol, absorb(state_num year) vce(cluster state_num)
+
+* Marginal effect of Inc at different EF levels
+margins, dydx(inc) at(ef=(5.43 6.20 6.87))
+marginsplot, title("Effect of Incentive-Based Policy at Different EF Levels") xtitle("Economic Freedom Index") ytitle("Marginal Effect on Renewable Share (%)")
+
+* Marginal effect of Com at different EF levels
+margins, dydx(com) at(ef=(5.43 6.20 6.87))
+marginsplot, title("Effect of Command-and-Control Policy at Different EF Levels") xtitle("Economic Freedom Index") ytitle("Marginal Effect on Renewable Share (%)")
+
+*event studies
+* Lead and lag dummies for Com
+forvalues k = 4(-1)2 {
+    gen lead`k'_com = (event_time_com == -`k') & event_time_com != -99
+}
+forvalues k = 0/4 {
+    gen lag`k'_com = (event_time_com == `k') & event_time_com != -99
+}
+
+* Lead and lag dummies for Inc
+forvalues k = 4(-1)2 {
+    gen lead`k'_inc = (event_time_inc == -`k') & event_time_inc != -99
+}
+forvalues k = 0/4 {
+    gen lag`k'_inc = (event_time_inc == `k') & event_time_inc != -99
+}
+
+* Event study for Com
+reghdfe renew_share lead4_com lead3_com lead2_com lag0_com lag1_com lag2_com lag3_com lag4_com ef ln_pop ln_gdpc pol, absorb(state_num year) vce(cluster state_num)
+estimates store event_com
+coefplot event_com, keep(lead4_com lead3_com lead2_com lag0_com lag1_com lag2_com lag3_com lag4_com) vertical recast(connected) xline(2.5, lpattern(dash)) yline(0) title("Event Study: Command-and-Control Policy") xtitle("Years relative to adoption") ytitle("Coefficient (Renewable Share %)")
+
+* Event study for Inc
+reghdfe renew_share lead4_inc lead3_inc lead2_inc lag0_inc lag1_inc lag2_inc lag3_inc lag4_inc ef ln_pop ln_gdpc pol, absorb(state_num year) vce(cluster state_num)
+estimates store event_inc
+coefplot event_inc, keep(lead4_inc lead3_inc lead2_inc lag0_inc lag1_inc lag2_inc lag3_inc lag4_inc) vertical recast(connected) xline(2.5, lpattern(dash)) yline(0) title("Event Study: Incentive-Based Policy") xtitle("Years relative to adoption") ytitle("Coefficient (Renewable Share %)")
+
+*Callaway and Sant'anna
+* Create cohort variables
+bysort state_num: egen gvar_com = min(cond(com==1, year, .))
+replace gvar_com = 0 if gvar_com == .
+
+bysort state_num: egen gvar_inc = min(cond(inc==1, year, .))
+replace gvar_inc = 0 if gvar_inc == .
+
+* CallawayS for Com
+csdid renew_share ln_gdpc ln_pop pol, ivar(state_num) time(year) gvar(gvar_com) notyet
+csdid_estat simple
+
+* CallwayS for Inc
+csdid renew_share ln_gdpc ln_pop pol, ivar(state_num) time(year) gvar(gvar_inc) notyet
+csdid_estat simple
+
+*use of a lagged EF
+
+* 1. Declare the panel data (Required for the L. operator to work)
+xtset state_num year
+* The Baseline Model (Average Effects)
+reghdfe renew_share com inc L.ef ln_pop ln_gdpc pol, absorb(state_num year) vce(robust)
+ssc install estout, replace
+eststo model1
+
+*Command-and-Control Interaction Only
+reghdfe renew_share com c.com#c.L.ef L.ef ln_pop ln_gdpc pol, absorb(state_num year) vce(robust)
+eststo model2
+
+*  Incentive Interaction Only
+reghdfe renew_share inc c.inc#c.L.ef L.ef ln_pop ln_gdpc pol, absorb(state_num year) vce(robust)
+eststo model3
+
+*  The Full Model (Main Specification)
+reghdfe renew_share com inc c.com#c.L.ef c.inc#c.L.ef L.ef ln_pop ln_gdpc pol, absorb(state_num year) vce(robust)
+eststo model4
+
+*Goodman bacon for robustness check
+*Install the package
+ssc install bacondecomp, replace
+
+ * Run the decomposition for Command-and-Control
+sort state_num year
+gen com_drop = 1 if com == 0 & com[_n-1] == 1 & state_num == state_num[_n-1]
+tab state_num if com_drop == 1
+by state_num: replace com = 1 if com[_n-1] == 1
+bacondecomp renew_share com
+
+*other robustness check : drop 2020 and 2021 to account for covid19 pandemic
+
+drop if inlist(year, 2020, 2021)
+eststo clear
+
+* The Baseline Model (Average Effects)
+reghdfe renew_share com inc ef ln_pop ln_gdpc pol, absorb(state_num year) vce(robust)
+eststo model1 
+
+*  Command-and-Control Interaction Only
+reghdfe renew_share com c.com#c.ef ef ln_pop ln_gdpc pol, absorb(state_num year) vce(robust)
+eststo model2
+
+*  Incentive Interaction Only
+reghdfe renew_share inc c.inc#c.ef ef ln_pop ln_gdpc pol, absorb(state_num year) vce(robust)
+eststo model3
+
+*  The Full Model (Main Specification)
+
+reghdfe renew_share com inc c.com#c.ef c.inc#c.ef ef ln_pop ln_gdpc pol, absorb(state_num year) vce(robust)
+eststo model4
+
+* Output the beautiful regression table
+esttab model1 model2 model3 model4, b(3) se(3) star(* 0.10 ** 0.05 *** 0.01) r2
+
+* Calculate and Plot the new Marginal Effects
+* Run the margins for Command policies using the raw ef scores
+margins, dydx(com) at(ef=(5.43 6.2 6.87))
+
+* Graph the new threshold
+marginsplot, yline(0, lpattern(dash)) title("Marginal Effect of Command Policies (Excl. 2020-2021)") xtitle("Economic Freedom Index") ytitle("Marginal Effect on Renewable Share (%)")
